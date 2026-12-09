@@ -64,9 +64,9 @@ Daily check-in for 尚香书苑. Version 1.5.8 recognizes the `sx_signin:index` 
 
 ## Usage / 使用方式
 
-Existing installations: open the install link above, confirm **Update / Reinstall** in Tampermonkey, and verify version **1.5.9** before reloading open SXSY tabs.
+Existing installations: open the install link above, confirm **Update / Reinstall** in Tampermonkey, and verify version **1.5.10** before reloading open SXSY tabs.
 
-已安裝者：開啟上方安裝連結，在油猴確認 **更新／重新安裝**，核對版本為 **1.5.9** 後重新整理已開啟的尚香书苑分頁。
+已安裝者：開啟上方安裝連結，在油猴確認 **更新／重新安裝**，核對版本為 **1.5.10** 後重新整理已開啟的尚香书苑分頁。
 
 1. Log in to a 尚香书苑 / SXSY account manually first.
 2. Open the SXSY homepage, forum index, or portal index. Search, thread, profile, and other pages do not auto-start check-in.
@@ -74,7 +74,7 @@ Existing installations: open the install link above, confirm **Update / Reinstal
 4. If the response is already signed, the browser stays on the current page. Only a clearly unsigned response opens the visible sign-in page.
 5. The site may show a browser prompt like `签到验证：8 - 3 = ?`. The script answers it automatically.
 6. The script waits for `签到成功` / `已签到` in check-in controls, a success alert, or the personal ranking label. If confirmation takes longer than 12 seconds, it rechecks once without clicking again. Only confirmed success starts the default 0.5-second return countdown; failed or still-unknown results stay visible and allow manual retry.
-7. To change that behavior, open Tampermonkey's menu and run **尚香书苑 SXSY: 簽到後返回前一頁 / 留在簽到頁**.
+7. Choose **尚香书苑 SXSY: 設定簽到後動作** in Tampermonkey. The dialog shows the current preference.
 8. If you need to retry, open Tampermonkey's menu and run **尚香书苑 SXSY: retry check-in now**.
 
 1. 先手動登入尚香书苑 / SXSY 帳號。
@@ -83,10 +83,14 @@ Existing installations: open the install link above, confirm **Update / Reinstal
 4. 如果背景回應已簽到，瀏覽器會留在目前頁面；只有明確未簽到才開啟可見的簽到頁。
 5. 網站可能會跳出瀏覽器原生提示框，例如 `签到验证：8 - 3 = ?`。腳本會自動回傳答案。
 6. 腳本會等待簽到元件顯示 `签到成功` / `已签到`、成功彈窗或個人排名標籤；超過 12 秒未確認時只複查一次，不會再點擊。確認後才開始預設 0.5 秒返回倒數，失敗或仍不明的結果會留在畫面上，可手動重試。
-7. 如果要改成留在簽到頁，可從 Tampermonkey 選單執行 **尚香书苑 SXSY: 簽到後返回前一頁 / 留在簽到頁**。
+7. 從油猴選單開啟 **尚香书苑 SXSY: 設定簽到後動作**，即可查看目前設定並選擇返回或留在簽到頁。
 8. 如果要重新嘗試，可從 Tampermonkey 選單執行 **尚香书苑 SXSY: retry check-in now**。
 
 ## Multi-account Behavior / 多帳號行為
+
+Before submitting, the script matches the account on the open page to the account in a fresh server response. It prefers profile UIDs and only compares profile names when neither page exposes a UID. If identity is missing or differs, it stops and asks you to reload. Manual retry checks the server again, even on a tab left open overnight.
+
+提交前會比對目前頁面與站方最新回應中的帳號，優先使用個人空間 UID；兩邊都沒有 UID 時，才比對個人空間連結上的帳號名稱。識別不足或不一致時會停止並提示重新整理。分頁即使開著過夜，手動重試仍會重新向站方查詢。
 
 On the same mirror in the same browser profile, overlapping tabs use Web Locks. One tab submits, and the others recheck the current account without resubmitting if the first result is uncertain. After switching accounts, reload old tabs. Without Web Locks, use the site's daily button manually.
 

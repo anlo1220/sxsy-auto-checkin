@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         尚香书苑 SXSY Auto Check-in
 // @namespace    https://sxsy*.com/
-// @version      1.5.9
+// @version      1.5.10
 // @description  尚香书苑 SXSY daily check-in for sx_signin and k_misign with current-account status detection.
 // @author       anlo1220
 // @include      https://sxsy*.com/*
@@ -64,6 +64,7 @@
   let running = false;
   let navigationPending = false;
   let signedStateListener;
+  let accountWarningShown = false;
 
   // A return is complete only when a non-sign document actually loads.
   if (!isSignPage()) {
@@ -79,7 +80,7 @@
     GM_registerMenuCommand('尚香书苑 SXSY: retry check-in now', () => run(true));
 
     GM_registerMenuCommand(
-      `尚香书苑 SXSY: 簽到後${shouldReturnAfterSign() ? '返回前一頁' : '留在簽到頁'} (click to change)`,
+      '尚香书苑 SXSY: 設定簽到後動作',
       configureReturnAfterSign
     );
   }
@@ -299,9 +300,11 @@
       removeNonRenderedNodes(doc);
       if (/member\.php\?.*mod=logging|action=login/.test(response.url || '') ||
           doc.querySelector('input[name="username"], input[name="password"]')) return 'login';
-      const displayedAccount = accountName(document);
-      if (displayedAccount && displayedAccount !== accountName(doc)) {
-        log('Account changed. Reload the page to use the current account.');
+      const displayedAccount = accountKey(document);
+      if (!displayedAccount || displayedAccount !== accountKey(doc)) {
+        log('Account changed or unavailable. Reload the page to use the current account.');
+        if (!accountWarningShown) notify('無法確認目前帳號，請重新整理頁面後再簽到。');
+        accountWarningShown = true;
         return 'unknown';
       }
       if (documentShowsSignedState(doc)) return 'signed';
@@ -456,6 +459,7 @@
     if (running || navigationPending) return;
     running = true;
     checkinAttempted = false;
+    checkinConfirmed = false;
     try {
       await runCheckin(force);
     } catch (error) {
@@ -471,6 +475,11 @@
   async function runCheckin(force) {
     if (isLoginPage()) {
       log('Login page detected. Sign in manually first, then open the site again.');
+      return;
+    }
+
+    if (force && isSignPage()) {
+      await withSubmitLock(true);
       return;
     }
 
@@ -490,13 +499,8 @@
         return;
       }
 
-      if (knownControlShowsSignedState()) {
+      if (!force && knownControlShowsSignedState()) {
         skipClick(`${SITE_NAME}: current account's check-in control shows already checked in today.`);
-        return;
-      }
-
-      if (force) {
-        goToSignPage();
         return;
       }
 
@@ -540,37 +544,56 @@
       return;
     }
 
-    if (!force && !pageShowsNotSigned()) {
+    if (!pageShowsNotSigned()) {
       log('Current page does not clearly show an unsigned state. Skip clicking.');
       return;
     }
 
+    await withSubmitLock(false);
+  }
+
+  async function withSubmitLock(manual) {
     const locks = window.navigator?.locks;
     if (!locks) {
       log('Web Locks unavailable. Use the site button for manual check-in.');
       return;
     }
     // A second tab for this account stays read-only even if the first result is uncertain.
-    await locks.request('sxsy:auto-checkin:account:' + accountName(document), {ifAvailable:true}, owner =>
-      locks.request('sxsy:auto-checkin:submit', () => checkBeforeSubmit(Boolean(owner)))
+    await locks.request('sxsy:auto-checkin:account:' + accountKey(document), {ifAvailable:true}, owner =>
+      locks.request('sxsy:auto-checkin:submit', () => checkBeforeSubmit(Boolean(owner), manual))
     );
   }
 
-  function accountName(doc) {
-    return doc.querySelector('#um a[title="访问我的空间"], #um a[title="訪問我的空間"]')?.textContent.trim() || '';
+  function accountKey(doc) {
+    const profile = doc.querySelector('#um a[title="访问我的空间"], #um a[title="訪問我的空間"]');
+    const avatar = doc.querySelector('#um .avt a[href]');
+    for (const link of [profile, avatar, doc.querySelector('#um .vwmy > a[href]')]) {
+      const href = link?.getAttribute('href');
+      if (!href) continue;
+      let url;
+      try { url = new URL(href, location.href); } catch (_) { continue; }
+      if (url.origin !== location.origin) continue;
+      const uid = url.pathname === '/home.php' && url.searchParams.get('mod') === 'space'
+        ? url.searchParams.get('uid') : /^\/space-uid-(\d+)\.html$/.exec(url.pathname)?.[1];
+      if (/^[1-9]\d*$/.test(uid)) return 'uid:' + uid;
+    }
+    const name = profile?.textContent.trim();
+    return name ? 'name:' + name : '';
   }
 
-  async function checkBeforeSubmit(maySubmit) {
+  async function checkBeforeSubmit(maySubmit, manual) {
     const state = await fetchSignPageState();
     if (state === 'signed') {
       log('Already signed at submission check.');
       returnAfterSign();
     } else if (state === 'unsigned' && maySubmit) {
-      if (pageShowsAlreadySigned()) returnAfterSign();
-      else {
-        const button = findSignPageButton();
-        if (button) await submitAndConfirm(button);
-      }
+      const button = findSignPageButton();
+      if (manual && (!button || pageShowsAlreadySigned() || isCheckinActionPage())) {
+        // The server is unsigned but this tab still has the old controls.
+        navigationPending = true;
+        location.replace(location.origin + signPagePath());
+      } else if (pageShowsAlreadySigned()) returnAfterSign();
+      else if (button) await submitAndConfirm(button);
     } else {
       log('No submission: account busy or status unconfirmed.');
     }

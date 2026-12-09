@@ -100,6 +100,7 @@ async function runScenario(url, {
     referrer,
     addEventListener() {},
     querySelector(selector) {
+      if (selector.startsWith('#um a[title=')) return element('Account A');
       if (selector === '#JD_sign[href*="operation=qiandao"][href*="format=text"]') return button;
       if (selector === 'a[href*="operation=qiandao"], #fx_checkin_b[src*="mini.gif"]') return button;
       return null;
@@ -147,6 +148,7 @@ async function runScenario(url, {
       return {
         body: element(remoteText),
         querySelector(selector) {
+          if (selector.startsWith('#um a[title=')) return element('Account A');
           if (selector === 'input[name="username"], input[name="password"]') {
             return remoteState === 'login' ? element() : null;
           }
@@ -286,12 +288,12 @@ async function main() {
       remoteState,
       retryAt: [13000],
       inspect(result) {
-        assert.equal(result.fetchCalls, 1);
-        assert.equal(result.now, 13000);
-        assert.deepEqual(result.navigationTimes, [13000]);
-        assert.equal(result.logs.filter(line => line.includes('Background sign-in inspection timed out')).length, 1);
+        assert.equal(result.fetchCalls, 2);
+        assert.equal(result.now, 25000);
+        assert.deepEqual(result.navigationTimes, []);
+        assert.equal(result.logs.filter(line => line.includes('Background sign-in inspection timed out')).length, 2);
       }
-    }), [signPage]);
+    }), []);
   }
   assert.deepEqual(await runScenario(`${signPage}&operation=qiandao&format=text`, { bodyText: '签到成功' }), ['https://sxsy18.com/']);
   assert.deepEqual(await runScenario(`${signPage}&operation=qiandao&format=text`, { bodyText: '验证码错误' }), []);

@@ -7,6 +7,8 @@ const { chromium } = require('playwright');
 const source = fs.readFileSync(path.join(__dirname, 'sxsy-auto-checkin.user.js'), 'utf8');
 const origin = 'https://sxsy-review.invalid';
 const signPath = '/plugin.php?id=k_misign:sign';
+const accountLink = '<a title="访问我的空间" href="/home.php?mod=space&amp;uid=123">Account A</a>';
+const accountHeader = '<div id="um">' + accountLink + '</div>';
 const initialization = `
   globalThis.GM_getValue = (_key, fallback) => fallback;
   globalThis.GM_setValue = () => {};
@@ -59,7 +61,7 @@ async function testReportedFlow(browser, mode, returnEnabled = true) {
             });
           </script>`;
       }
-      await route.fulfill({contentType: 'text/html; charset=utf-8', body: '<!doctype html><body>' + html});
+      await route.fulfill({contentType: 'text/html; charset=utf-8', body: '<!doctype html><body>' + accountHeader + html});
     });
     // Reproduce two installed instances in the same document.
     await context.addInitScript({content: initialization.replace(
@@ -154,7 +156,7 @@ async function testInterruptedReturn(browser) {
             });
           </script>`;
       }
-      await route.fulfill({contentType: 'text/html; charset=utf-8', body: '<!doctype html><body>' + html});
+      await route.fulfill({contentType: 'text/html; charset=utf-8', body: '<!doctype html><body>' + accountHeader + html});
     });
     await context.addInitScript({content: initialization});
     const page = await context.newPage();
@@ -219,7 +221,7 @@ async function testRestrictedStatusAndObserver(browser) {
             setTimeout(() => console.info('MONITOR: ' + JSON.stringify({targets: observedTargets, deliveries: observerDeliveries})), 350);
           });
         </script>`;
-      await route.fulfill({contentType: 'text/html; charset=utf-8', body: '<!doctype html><body>' + html});
+      await route.fulfill({contentType: 'text/html; charset=utf-8', body: '<!doctype html><body>' + accountHeader + html});
     });
     await context.addInitScript({content: `
       globalThis.observedTargets = [];
@@ -282,7 +284,7 @@ async function testTimeoutRecheck(browser, pending = false) {
             });
           </script>`;
       }
-      await route.fulfill({contentType: 'text/html; charset=utf-8', body: '<!doctype html><body>' + html});
+      await route.fulfill({contentType: 'text/html; charset=utf-8', body: '<!doctype html><body>' + accountHeader + html});
     });
     await context.addInitScript({content: `
       const nativeFetch = fetch;
@@ -373,7 +375,7 @@ async function testNewPlugin(browser) {
     await context.route('**/*', async route => {
       const url = new URL(route.request().url());
       assert.equal(url.origin, origin);
-      let body = '<div id="um"><a href="' + plugin + '">已签 6 天</a></div>';
+      let body = '<div id="um">' + accountLink + '<a href="' + plugin + '">已签 6 天</a></div>';
       if (url.pathname === '/submit') {
         signed = true;
         submissions++;
@@ -381,7 +383,7 @@ async function testNewPlugin(browser) {
         assert.equal(url.search, '?id=sx_signin:index');
         if (route.request().isNavigationRequest()) visits++;
         else inspections++;
-        body = '<p>今日已签到 51049 人</p>' + (signed
+        body = accountHeader + '<p>今日已签到 51049 人</p>' + (signed
           ? '<button id="signin-btn" disabled>已签到</button>'
           : '<button id="signin-btn" onclick="fetch(\'/submit\').then(() => {this.disabled=true;this.textContent=\'已签到\'})">立即签到</button>');
       }
@@ -461,7 +463,7 @@ async function testConcurrentAccounts(browser, uncertain = false) {
     await stale.reload();
     await confirmed;
     assert.deepEqual(submissions, ['A', 'B']);
-    assert.equal(notifications, 2);
+    assert.equal(notifications, 3, 'two successes and one account mismatch warning');
     console.log('PASS: overlapping tabs submit A once, stale A tab skips after account switch, fresh B signs independently');
   } finally {
     allowFirst();
@@ -469,9 +471,90 @@ async function testConcurrentAccounts(browser, uncertain = false) {
   }
 }
 
+async function testIdentityRetryAndMenu(browser) {
+  const context = await browser.newContext();
+  try {
+    let pageHeader = '';
+    let remoteHeader = accountHeader;
+    let signed = false;
+    let submissions = 0;
+    let inspections = 0;
+    await context.route('**/*', async route => {
+      const request = route.request();
+      const url = new URL(request.url());
+      assert.equal(url.origin, origin);
+      if (url.pathname === '/submit') {
+        submissions++;
+        signed = true;
+        return route.fulfill({body:'ok'});
+      }
+      if (!request.isNavigationRequest()) inspections++;
+      const button = signed ? '<button id="signin-btn" disabled>已签到</button>' :
+        `<button id="signin-btn" onclick="fetch('/submit').then(()=>{this.disabled=true;this.textContent='已签到'})">立即签到</button>`;
+      return route.fulfill({contentType:'text/html; charset=utf-8', body:(request.isNavigationRequest() ? pageHeader : remoteHeader) + button});
+    });
+    await context.addInitScript({content: `
+      globalThis.menus = new Map();
+      globalThis.GM_registerMenuCommand = (name, cb) => menus.set(name, cb);
+      globalThis.GM_notification = ({text}) => console.info('NOTIFICATION: ' + text);
+      globalThis.GM_getValue = () => sessionStorage.getItem('pref') === 'true';
+      globalThis.GM_setValue = (_, value) => sessionStorage.setItem('pref', value);
+    ` + source});
+    const page = await context.newPage();
+    const plugin = origin + '/plugin.php?id=sx_signin:index';
+    const retry = () => page.evaluate(() => menus.get('尚香书苑 SXSY: retry check-in now')());
+    const waitForLog = text => page.waitForEvent('console', {predicate: msg => msg.text().includes(text), timeout:5000});
+    for (const [local, remote] of [
+      ['', accountHeader], [accountHeader, ''], ['', ''],
+      [accountHeader, accountHeader.replace('uid=123', 'uid=456')]
+    ]) {
+      pageHeader = local;
+      remoteHeader = remote;
+      const blocked = waitForLog('無法確認目前帳號');
+      await page.goto(plugin);
+      await blocked;
+      assert.equal(submissions, 0);
+    }
+    pageHeader = accountHeader;
+    remoteHeader = accountHeader.replace('/home.php?mod=space&amp;uid=123', '/space-uid-123.html').replace('Account A', 'Renamed A');
+    const success = waitForLog('Return setting is off');
+    await page.goto(plugin);
+    await success;
+    assert.equal(submissions, 1);
+    const before = inspections;
+    await retry();
+    assert.equal(inspections, before + 1);
+    assert.equal(submissions, 1, 'already signed on server: no repeat click');
+    signed = false;
+    await page.locator('#signin-btn').evaluate(b => {b.disabled=false; b.textContent='立即签到';});
+    await retry();
+    assert.equal(submissions, 2, 'same tab can sign after the server and button reset');
+    signed = false;
+    const refreshed = waitForLog('Return setting is off');
+    await retry();
+    await refreshed;
+    assert.equal(submissions, 3, 'stale disabled button: reload canonical plugin and submit once');
+    const prompts = [];
+    page.on('dialog', async dialog => {
+      prompts.push(dialog.message());
+      if (prompts.length === 1) await dialog.accept(); else await dialog.dismiss();
+    });
+    const configure = () => page.evaluate(() => menus.get('尚香书苑 SXSY: 設定簽到後動作')());
+    await configure();
+    await configure();
+    assert.match(prompts[0], /目前設定：留在簽到頁/);
+    assert.match(prompts[1], /目前設定：簽到後返回前一頁/);
+    assert.equal(await page.evaluate(() => sessionStorage.getItem('pref')), 'false');
+    console.log('PASS: missing or mismatched identities blocked, UID formats match, retry refreshes state and menu follows preference');
+  } finally {
+    await context.close();
+  }
+}
+
 async function main() {
   const browser = await chromium.launch({ channel: 'chrome', headless: true });
   try {
+    await testIdentityRetryAndMenu(browser);
     await testConcurrentAccounts(browser);
     await testConcurrentAccounts(browser, true);
     await testNewPlugin(browser);
@@ -521,7 +604,7 @@ async function main() {
       } else {
         html = signed ? '<p>今日已签</p>' : '<p>首页</p>';
       }
-      await route.fulfill({contentType: 'text/html; charset=utf-8', body: '<!doctype html><body>' + html + '</body>'});
+      await route.fulfill({contentType: 'text/html; charset=utf-8', body: '<!doctype html><body>' + accountHeader + html + '</body>'});
     });
     await context.addInitScript({content: initialization});
     const page = await context.newPage();
