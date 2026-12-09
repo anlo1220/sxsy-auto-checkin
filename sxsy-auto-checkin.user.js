@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         尚香书苑 SXSY Auto Check-in
 // @namespace    https://sxsy*.com/
-// @version      1.5.7
-// @description  尚香书苑 SXSY k_misign daily check-in userscript with already-signed detection and arithmetic prompt solving.
+// @version      1.5.8
+// @description  尚香书苑 SXSY daily check-in for sx_signin and k_misign with current-account status detection.
 // @author       anlo1220
 // @include      https://sxsy*.com/*
 // @downloadURL  https://raw.githubusercontent.com/anlo1220/sxsy-auto-checkin/refs/heads/main/sxsy-auto-checkin.user.js
@@ -27,6 +27,7 @@
   const SITE_NAME = '尚香书苑';
   const SCRIPT = `${SITE_NAME} SXSY Auto Check-in`;
   const SIGN_PAGE = '/plugin.php?id=k_misign:sign';
+  const NEW_SIGN_PAGE = '/plugin.php?id=sx_signin:index';
   const RETURN_AFTER_SIGN_KEY = 'sxsy:auto-checkin:return-home-after-sign';
   const RETURN_PAGE_KEY = 'sxsy:auto-checkin:return-page';
   const RETURN_AFTER_SIGN_DEFAULT = true;
@@ -35,7 +36,7 @@
   const REQUEST_TIMEOUT_MS = 12000;
   const RECHECK_TIMEOUT_MS = 4000;
   const WAIT_INTERVAL_MS = 1000;
-  const STATUS_CONTROLS = '#k_misign_topb, #fx_checkin_b, #JD_sign, #k_misign_sign_tip';
+  const STATUS_CONTROLS = '#k_misign_topb, #fx_checkin_b, #JD_sign, #k_misign_sign_tip, #signin-btn';
   const SIGNED_PHRASES = [
     '\u4eca\u65e5\u5df2\u7b7e',
     '\u4eca\u65e5\u5df2\u7c3d',
@@ -168,7 +169,17 @@
   }
 
   function isSignUrl(url) {
-    return url.searchParams.get('id') === 'k_misign:sign';
+    return ['/plugin.php', '/plugin.php/'].includes(url.pathname) &&
+      ['k_misign:sign', 'sx_signin:index'].includes(url.searchParams.get('id'));
+  }
+
+  function signPagePath() {
+    if (new URL(location.href).searchParams.get('id') === 'sx_signin:index') return NEW_SIGN_PAGE;
+    const links = document.querySelectorAll('#um a[href*="sx_signin"]');
+    return Array.from(links).some(link => {
+      const url = new URL(link.href);
+      return url.origin === location.origin && isSignUrl(url) && url.searchParams.get('id') === 'sx_signin:index';
+    }) ? NEW_SIGN_PAGE : SIGN_PAGE;
   }
 
   function isSignPage() {
@@ -176,21 +187,14 @@
   }
 
   function isCheckinActionPage() {
-    return isSignPage() &&
-      location.search.includes('operation=qiandao') &&
-      location.search.includes('format=text');
-  }
-
-  function currentScriptName() {
-    const parts = location.pathname.split('/');
-    return (parts[parts.length - 1] || '').toLowerCase();
+    const params = new URLSearchParams(location.search);
+    return isSignPage() && params.get('id') === 'k_misign:sign' &&
+      params.get('operation') === 'qiandao' && params.get('format') === 'text';
   }
 
   function isAutoStartPage() {
-    const scriptName = currentScriptName();
     const mod = (new URLSearchParams(location.search).get('mod') || '').toLowerCase();
-    if (!scriptName || scriptName === 'index.php') return true;
-    return (scriptName === 'forum.php' || scriptName === 'portal.php') && (!mod || mod === 'index');
+    return ['/', '/index.php', '/forum.php', '/portal.php'].includes(location.pathname) && (!mod || mod === 'index');
   }
 
   function pageHtml() {
@@ -220,6 +224,8 @@
   }
 
   function documentShowsSignedState(doc) {
+    const modernButton = doc.querySelector('button#signin-btn');
+    if (modernButton) return elementShowsSignedState(modernButton);
     if (Array.from(doc.querySelectorAll(STATUS_CONTROLS)).some(elementShowsSignedState)) return true;
     if (doc.querySelector('#JD_sign[href*="operation=qiandao"][href*="format=text"]')) return false;
     // The signed ranking view has no action link; accept only its complete personal label.
@@ -255,7 +261,7 @@
   }
 
   function documentShowsNotSigned(doc) {
-    return Boolean(doc.querySelector('#JD_sign[href*="operation=qiandao"][href*="format=text"]')) ||
+    return Boolean(findSignPageButton(doc)) ||
       Array.from(doc.querySelectorAll(STATUS_CONTROLS)).some((element) => elementIsVisible(element) &&
         UNSIGNED_PHRASES.some((phrase) => (element.textContent || '').includes(phrase))
       );
@@ -277,7 +283,7 @@
       };
       if (controller) options.signal = controller.signal;
 
-      const request = fetch(`${location.origin}${SIGN_PAGE}`, options);
+      const request = fetch(`${location.origin}${signPagePath()}`, options);
       const timeout = new Promise((_, reject) => {
         timeoutId = window.setTimeout(() => {
           if (controller) controller.abort();
@@ -309,8 +315,14 @@
     return 'unknown';
   }
 
-  function findSignPageButton() {
-    return document.querySelector('#JD_sign[href*="operation=qiandao"][href*="format=text"]');
+  function findSignPageButton(doc = document) {
+    const button = doc.querySelector('button#signin-btn');
+    if (button) {
+      return elementIsVisible(button) && !button.disabled &&
+        /^(?:立即|今日|点击|點擊)?[签簽]到$/.test(button.textContent.trim()) ? button : null;
+    }
+    const link = doc.querySelector('#JD_sign[href*="operation=qiandao"][href*="format=text"]');
+    return elementIsVisible(link) ? link : null;
   }
 
   function hasAnyCheckinLink() {
@@ -366,7 +378,7 @@
     rememberReturnPage(location.href);
     navigationPending = true;
     log(`${SITE_NAME}: opening sign-in plugin page to detect this account's current state.`);
-    location.assign(`${location.origin}${SIGN_PAGE}`);
+    location.assign(`${location.origin}${signPagePath()}`);
   }
 
   function rememberReturnPage(url) {
@@ -528,7 +540,7 @@
       return;
     }
 
-    log('Clicking #JD_sign. Browser prompt will be solved automatically.');
+    log('Clicking daily check-in control.');
     if (!readReturnPage()) rememberReturnPage(resolveReturnPage());
     checkinAttempted = true;
     button.click();

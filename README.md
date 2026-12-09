@@ -1,20 +1,20 @@
 # 尚香书苑 SXSY Auto Check-in / 尚香书苑 SXSY 自動簽到油猴腳本
 
-Tampermonkey userscript for 尚香书苑 / SXSY `k_misign` daily check-in. It opens the sign-in plugin page, reads the current account's page state first, clicks the text-format check-in button only when the page is not signed, automatically answers the browser arithmetic prompt, and can return to the homepage after check-in.
+Daily check-in for 尚香书苑. Version 1.5.8 recognizes the `sx_signin:index` link in the account menu and checks the daily button in the background. “已签 6 天” is a streak count. Only the plugin confirms today's status. Older mirrors using `k_misign` are also supported.
 
-尚香书苑 / SXSY `k_misign` 每日簽到用的 Tampermonkey / 油猴腳本。腳本會先讀取目前帳號在網頁上的簽到狀態，確認不是「已签到」後才進入簽到流程，自動回答瀏覽器跳出的算術驗證題，並可選擇簽到後是否跳回首頁。
+尚香书苑每日簽到油猴腳本。1.5.8 會從帳號選單辨識新版 `sx_signin:index` 入口，在背景讀取當日簽到按鈕。「已签 6 天」是連續天數，今日狀態以插件回應為準。仍支援使用 `k_misign` 的舊鏡像。
 
 ## Features / 功能
 
 - Matches SXSY mirror domains with `https://sxsy*.com/*`.
 - Checks visible, known check-in controls in the freshly loaded page first. If they do not confirm success, fetches the plugin page with the current account session; signed text or the site's signed-in ranking view keeps the current page from navigating away.
 - Does not store daily check-in state. It keeps only a temporary same-tab return URL in `sessionStorage`, so different accounts are still decided independently by the website state.
-- Opens `plugin.php?id=k_misign:sign` only when the background response clearly shows an unsigned state; unknown or login responses stay on the current page.
+- Automatic navigation opens the detected plugin only after the background check confirms an unsigned state.
 - Reads signed state only from known check-in controls, the success tip, or a complete personal ranking label (`您的签到排名：number`). Arbitrary signed text in posts, titles, or another person's ranking is ignored; raw text is accepted only on the check-in action response page.
 - Removes scripts, styles, templates, noscript content, and explicitly hidden elements from background HTML before checking status, so unused success messages cannot mark an account as signed.
 - Applies a 12-second timeout to the background response and its body read; a stalled inspection leaves the page usable and releases the retry lock.
 - If a submitted check-in is not confirmed within 12 seconds, performs one read-only status recheck with a 4-second limit. Keeps the return destination during that recheck, returns after confirmed success, and never automatically resubmits an uncertain attempt.
-- Clicks `#JD_sign` with `operation=qiandao&format=text` only when the sign-in page clearly shows an unsigned state.
+- Uses the enabled daily button `#signin-btn` on the new plugin and the `#JD_sign` text-format link on the legacy plugin. Calendar make-up actions are excluded.
 - Intercepts native `window.prompt()` at `document-start` and solves simple arithmetic prompts such as `8 - 3 = ?`.
 - Configurable post-check-in action: after the website confirms success, return to the page that started check-in after about 0.5 seconds by default, or stay on the sign-in page.
 - Provides a Tampermonkey menu command for manual retry.
@@ -30,12 +30,12 @@ Tampermonkey userscript for 尚香书苑 / SXSY `k_misign` daily check-in. It op
 - 使用 `https://sxsy*.com/*` 匹配尚香书苑 / SXSY 鏡像網址。
 - 優先檢查本次載入頁面中可見的已知簽到元件；未能確認已簽時，再使用目前帳號的 session 背景讀取簽到插件頁。若顯示已簽或站方簽到排名畫面，目前頁面不會跳走。
 - 不保存本地「今日已簽」狀態；`sessionStorage` 只暫存同一分頁的返回網址，因此多帳號仍依各自網頁狀態判斷，不會互相誤擋。
-- 只有背景回應明確顯示未簽到，才前往 `plugin.php?id=k_misign:sign`；狀態不明或回到登入頁時會留在目前頁面。
+- 背景回應明確顯示未簽到才會自動前往對應插件，狀態不明或回到登入頁時留在目前頁面。
 - 已簽到狀態只從已知簽到元件、成功提示或完整的個人排名標籤（`您的签到排名：數字`）判斷；文章、標題或他人的已簽文字不算。只有簽到操作回應頁接受原始成功文字。
 - 背景 HTML 判斷前會移除程式、樣式、樣板、noscript 與明確隱藏的元素，避免未執行或隱藏的成功訊息造成誤判。
 - 背景回應及內容讀取設有 12 秒逾時；檢查卡住時會留在目前頁面並釋放重試鎖定。
 - 提交簽到後若 12 秒內未確認，追加一次最多 4 秒的唯讀狀態複查；期間保留返回來源，確認已簽後才返回，不會自動重送結果不明的簽到。
-- 只有簽到頁明確顯示未簽狀態時，才點擊 `#JD_sign` 上的 `operation=qiandao&format=text` 簽到連結。
+- 新版點擊可用的每日簽到按鈕 `#signin-btn`；舊版使用 `#JD_sign` 的 `operation=qiandao&format=text` 連結。日曆補簽不在操作範圍內。
 - 在 `document-start` 先攔截瀏覽器原生 `window.prompt()`，自動解出 `8 - 3 = ?` 這類算術驗證題。
 - 可設定簽到後動作：網站確認成功後，預設約 0.5 秒返回啟動簽到的前一頁，也可以改成留在簽到頁。
 - Tampermonkey 選單提供手動重試。
@@ -64,9 +64,9 @@ Tampermonkey userscript for 尚香书苑 / SXSY `k_misign` daily check-in. It op
 
 ## Usage / 使用方式
 
-Existing installations: open the install link above, confirm **Update / Reinstall** in Tampermonkey, and verify version **1.5.7** before reloading the website. Updating GitHub alone does not confirm that your browser has installed the new version.
+Existing installations: open the install link above, confirm **Update / Reinstall** in Tampermonkey, and verify version **1.5.8** before reloading the website.
 
-已安裝者：開啟上方安裝連結，在油猴確認 **更新／重新安裝**，核對版本為 **1.5.7** 後重新整理網站。GitHub 更新完成不代表瀏覽器已經安裝新版。
+已安裝者：開啟上方安裝連結，在油猴確認 **更新／重新安裝**，核對版本為 **1.5.8** 後重新整理網站。
 
 1. Log in to a 尚香书苑 / SXSY account manually first.
 2. Open the SXSY homepage, forum index, or portal index. Search, thread, profile, and other pages do not auto-start check-in.

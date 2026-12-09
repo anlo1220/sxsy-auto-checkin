@@ -359,9 +359,54 @@ async function testPersonalRankingLayouts(browser) {
   }
 }
 
+async function testNewPlugin(browser) {
+  const context = await browser.newContext();
+  try {
+    const plugin = '/plugin.php?id=sx_signin:index';
+    let signed = false;
+    let submissions = 0;
+    let inspections = 0;
+    let visits = 0;
+    let notifications = 0;
+    await context.route('**/*', async route => {
+      const url = new URL(route.request().url());
+      assert.equal(url.origin, origin);
+      let body = '<div id="um"><a href="' + plugin + '">已签 6 天</a></div>';
+      if (url.pathname === '/submit') {
+        signed = true;
+        submissions++;
+      } else if (url.pathname === '/plugin.php') {
+        assert.equal(url.search, '?id=sx_signin:index');
+        if (route.request().isNavigationRequest()) visits++;
+        else inspections++;
+        body = '<p>今日已签到 51049 人</p>' + (signed
+          ? '<button id="signin-btn" disabled>已签到</button>'
+          : '<button id="signin-btn" onclick="fetch(\'/submit\').then(() => {this.disabled=true;this.textContent=\'已签到\'})">立即签到</button>');
+      }
+      await route.fulfill({contentType:'text/html; charset=utf-8', body});
+    });
+    await context.addInitScript({content: initialization});
+    const page = await context.newPage();
+    page.on('console', message => { if (message.text().startsWith('NOTIFICATION:')) notifications++; });
+    const skip = page.waitForEvent('console', {predicate: m => m.text().includes('Non-start page')});
+    await page.goto(origin + '/index.php?mod=search');
+    await skip;
+    assert.equal(inspections, 0);
+    const done = page.waitForEvent('console', {predicate: m => m.text().includes('background check shows already checked in')});
+    await page.goto(origin + '/index.php');
+    await done;
+    assert.equal(page.url(), origin + '/index.php');
+    assert.deepEqual([submissions, notifications, visits, inspections], [1, 1, 1, 2]);
+    console.log('PASS: sx_signin account link, unsigned click, one notification, return and signed recheck; search stays put');
+  } finally {
+    await context.close();
+  }
+}
+
 async function main() {
   const browser = await chromium.launch({ channel: 'chrome', headless: true });
   try {
+    await testNewPlugin(browser);
     for (const mode of ['今日已签', '今日已簽', 'alert']) await testReportedFlow(browser, mode);
     await testReportedFlow(browser, '今日已签', false);
     await testUnrelatedDialogs(browser);
