@@ -64,9 +64,9 @@ Daily check-in for 尚香书苑. Version 1.5.8 recognizes the `sx_signin:index` 
 
 ## Usage / 使用方式
 
-Existing installations: open the install link above, confirm **Update / Reinstall** in Tampermonkey, and verify version **1.5.8** before reloading the website.
+Existing installations: open the install link above, confirm **Update / Reinstall** in Tampermonkey, and verify version **1.5.9** before reloading open SXSY tabs.
 
-已安裝者：開啟上方安裝連結，在油猴確認 **更新／重新安裝**，核對版本為 **1.5.8** 後重新整理網站。
+已安裝者：開啟上方安裝連結，在油猴確認 **更新／重新安裝**，核對版本為 **1.5.9** 後重新整理已開啟的尚香书苑分頁。
 
 1. Log in to a 尚香书苑 / SXSY account manually first.
 2. Open the SXSY homepage, forum index, or portal index. Search, thread, profile, and other pages do not auto-start check-in.
@@ -87,6 +87,10 @@ Existing installations: open the install link above, confirm **Update / Reinstal
 8. 如果要重新嘗試，可從 Tampermonkey 選單執行 **尚香书苑 SXSY: retry check-in now**。
 
 ## Multi-account Behavior / 多帳號行為
+
+On the same mirror in the same browser profile, overlapping tabs use Web Locks. One tab submits, and the others recheck the current account without resubmitting if the first result is uncertain. After switching accounts, reload old tabs. Without Web Locks, use the site's daily button manually.
+
+同一瀏覽器設定檔、同一鏡像下，多個分頁同時簽到時，由一個分頁提交，其他同帳號分頁只向網站複查。第一個分頁結果不明也不會觸發排隊分頁補送。切換帳號後請重新整理舊分頁。如果瀏覽器不支援 Web Locks，仍可手動點站方簽到按鈕。
 
 The script does not decide from a saved local date, `localStorage`, or stored check-in state. It reads the freshly loaded account controls or fetches the website's sign-in page, and lets the current account response decide whether to navigate and click. This is important when different accounts are used in the same browser profile.
 

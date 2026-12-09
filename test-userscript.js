@@ -72,6 +72,7 @@ async function runScenario(url, {
     static now() { return now; }
   }
   const window = {
+    navigator: {locks: {request: (_name, ...args) => args.at(-1)({})}},
     alert(message) { alerts.push(message); },
     confirm() { return true; },
     prompt() { return null; },
@@ -131,7 +132,7 @@ async function runScenario(url, {
       storage.set(key, String(value));
     }
   };
-  const remoteText = {
+  const stateText = {
     signed: '已签到',
     ranked: '您的签到排名：31641',
     unsigned: '您今天还没有签到',
@@ -139,9 +140,10 @@ async function runScenario(url, {
     unknown: '',
     'unrelated-signed': '帖子：已签到',
     'quoted-ranking': '文章：您的签到排名：31641'
-  }[remoteState] || '';
+  };
   class DOMParser {
-    parseFromString() {
+    parseFromString(remoteState) {
+      const remoteText = stateText[remoteState] || '';
       return {
         body: element(remoteText),
         querySelector(selector) {
@@ -161,6 +163,10 @@ async function runScenario(url, {
     }
   }
   async function fetch() {
+    // Existing response fixtures model the homepage probe or the post-click recheck.
+    if (button && !clicks && parsed.pathname.startsWith('/plugin.php')) {
+      return {ok: true, url, text: async () => 'unsigned'};
+    }
     fetchCalls += 1;
     if (remoteState === 'network-error') throw new Error('offline');
     if (remoteState === 'pending') return new Promise(() => {});
@@ -171,7 +177,7 @@ async function runScenario(url, {
         : 'https://sxsy18.com/plugin.php?id=k_misign:sign',
       async text() {
         if (remoteState === 'text-pending') return new Promise(() => {});
-        return remoteText;
+        return remoteState;
       }
     };
   }

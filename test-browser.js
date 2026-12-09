@@ -78,7 +78,7 @@ async function testReportedFlow(browser, mode, returnEnabled = true) {
     await done;
     assert.equal(page.url(), origin + (returnEnabled ? '/index.php' : signPath));
     assert.equal(submissions, 1);
-    assert.equal(inspections, 1, 'signed home must not fetch the plugin again');
+    assert.equal(inspections, 2, 'homepage inspection and locked submission check');
     assert.equal(messages.filter(message => message.startsWith('NOTIFICATION:')).length, 1);
     assert.deepEqual(dialogs, []);
     assert.deepEqual(errors, []);
@@ -286,8 +286,10 @@ async function testTimeoutRecheck(browser, pending = false) {
     });
     await context.addInitScript({content: `
       const nativeFetch = fetch;
+      let preflightDone = false;
       globalThis.fetch = (input, options) => {
         if (location.pathname === '/plugin.php' && String(input).includes('id=k_misign:sign')) {
+          if (!preflightDone) { preflightDone = true; return nativeFetch(input, options); }
           console.info('RECHECK_REQUEST');
           if (${pending}) return new Promise(() => {});
         }
@@ -321,7 +323,7 @@ async function testTimeoutRecheck(browser, pending = false) {
       await returned;
     }
     assert.equal(submissions, 1);
-    assert.equal(inspections, pending ? 1 : 2);
+    assert.equal(inspections, pending ? 2 : 3);
     assert.equal(messages.filter(message => message === 'RECHECK_REQUEST').length, 1);
     assert.equal(messages.filter(message => message.startsWith('NOTIFICATION:')).length, 1);
     assert.equal(await page.evaluate(() => sessionStorage.getItem('sxsy:auto-checkin:return-page')), null);
@@ -396,9 +398,73 @@ async function testNewPlugin(browser) {
     await page.goto(origin + '/index.php');
     await done;
     assert.equal(page.url(), origin + '/index.php');
-    assert.deepEqual([submissions, notifications, visits, inspections], [1, 1, 1, 2]);
+    assert.deepEqual([submissions, notifications, visits, inspections], [1, 1, 1, 3]);
     console.log('PASS: sx_signin account link, unsigned click, one notification, return and signed recheck; search stays put');
   } finally {
+    await context.close();
+  }
+}
+
+async function testConcurrentAccounts(browser, uncertain = false) {
+  const context = await browser.newContext();
+  const signed = new Set();
+  const submissions = [];
+  let allowFirst;
+  const holdFirst = new Promise(resolve => { allowFirst = resolve; });
+  try {
+    await context.addInitScript({content: initialization.replace('(_key, fallback) => fallback', '() => false')});
+    await context.route('**/*', async route => {
+      const account = (await route.request().headerValue('cookie'))?.match(/account=(\w+)/)?.[1];
+      assert(account);
+      const url = new URL(route.request().url());
+      if (url.pathname === '/submit') {
+        submissions.push(account);
+        if (submissions.length === 1) await holdFirst;
+        if (uncertain) return route.abort('failed');
+        signed.add(account);
+        await route.fulfill({body:'ok'});
+        return;
+      }
+      const body = '<div id="um"><a title="访问我的空间">' + account + '</a></div>' +
+        (signed.has(account) ? '<button id="signin-btn" disabled>已签到</button>' :
+          `<button id="signin-btn" onclick="fetch('/submit').then(() => {this.disabled=true; this.textContent='已签到'})">立即签到</button>`);
+      await route.fulfill({contentType:'text/html; charset=utf-8', body});
+    });
+    const switchTo = value => context.addCookies([{name:'account', value, url:origin}]);
+    await switchTo('A');
+    const [first, second] = await Promise.all([context.newPage(), context.newPage()]);
+    let notifications = 0;
+    for (const page of [first, second]) page.on('console', msg => {
+      if (msg.text().startsWith('NOTIFICATION:')) notifications++;
+    });
+    const plugin = origin + '/plugin.php?id=sx_signin:index';
+    const done = Promise.all([first, second].map(page => page.waitForEvent('console', {
+      predicate: msg => /Already signed at submission check|Return setting is off|No submission: account busy|NOTIFICATION: SXSY check-in was not confirmed/.test(msg.text())
+    })));
+    await Promise.all([first.goto(plugin), second.goto(plugin)]);
+    await first.waitForFunction(async () => (await navigator.locks.query()).pending.some(lock => lock.name === 'sxsy:auto-checkin:submit'));
+    allowFirst();
+    await done;
+    assert.deepEqual(submissions, ['A']);
+    assert.equal(notifications, 1);
+    if (uncertain) {
+      console.log('PASS: an uncertain first attempt does not trigger a queued duplicate submission');
+      return;
+    }
+    await switchTo('B');
+    const stale = [first, second][await first.locator('#signin-btn').isDisabled() ? 1 : 0];
+    const mismatch = stale.waitForEvent('console', {predicate: msg => msg.text().includes('Account changed')});
+    await stale.evaluate(() => retryCheckin());
+    await mismatch;
+    assert.deepEqual(submissions, ['A']);
+    const confirmed = stale.waitForEvent('console', {predicate: msg => msg.text().startsWith('NOTIFICATION:')});
+    await stale.reload();
+    await confirmed;
+    assert.deepEqual(submissions, ['A', 'B']);
+    assert.equal(notifications, 2);
+    console.log('PASS: overlapping tabs submit A once, stale A tab skips after account switch, fresh B signs independently');
+  } finally {
+    allowFirst();
     await context.close();
   }
 }
@@ -406,6 +472,8 @@ async function testNewPlugin(browser) {
 async function main() {
   const browser = await chromium.launch({ channel: 'chrome', headless: true });
   try {
+    await testConcurrentAccounts(browser);
+    await testConcurrentAccounts(browser, true);
     await testNewPlugin(browser);
     for (const mode of ['今日已签', '今日已簽', 'alert']) await testReportedFlow(browser, mode);
     await testReportedFlow(browser, '今日已签', false);

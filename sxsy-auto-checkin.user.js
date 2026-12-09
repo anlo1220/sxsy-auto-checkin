@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         尚香书苑 SXSY Auto Check-in
 // @namespace    https://sxsy*.com/
-// @version      1.5.8
+// @version      1.5.9
 // @description  尚香书苑 SXSY daily check-in for sx_signin and k_misign with current-account status detection.
 // @author       anlo1220
 // @include      https://sxsy*.com/*
@@ -299,6 +299,11 @@
       removeNonRenderedNodes(doc);
       if (/member\.php\?.*mod=logging|action=login/.test(response.url || '') ||
           doc.querySelector('input[name="username"], input[name="password"]')) return 'login';
+      const displayedAccount = accountName(document);
+      if (displayedAccount && displayedAccount !== accountName(doc)) {
+        log('Account changed. Reload the page to use the current account.');
+        return 'unknown';
+      }
       if (documentShowsSignedState(doc)) return 'signed';
       if (documentShowsNotSigned(doc)) return 'unsigned';
     } catch (error) {
@@ -540,6 +545,38 @@
       return;
     }
 
+    const locks = window.navigator?.locks;
+    if (!locks) {
+      log('Web Locks unavailable. Use the site button for manual check-in.');
+      return;
+    }
+    // A second tab for this account stays read-only even if the first result is uncertain.
+    await locks.request('sxsy:auto-checkin:account:' + accountName(document), {ifAvailable:true}, owner =>
+      locks.request('sxsy:auto-checkin:submit', () => checkBeforeSubmit(Boolean(owner)))
+    );
+  }
+
+  function accountName(doc) {
+    return doc.querySelector('#um a[title="访问我的空间"], #um a[title="訪問我的空間"]')?.textContent.trim() || '';
+  }
+
+  async function checkBeforeSubmit(maySubmit) {
+    const state = await fetchSignPageState();
+    if (state === 'signed') {
+      log('Already signed at submission check.');
+      returnAfterSign();
+    } else if (state === 'unsigned' && maySubmit) {
+      if (pageShowsAlreadySigned()) returnAfterSign();
+      else {
+        const button = findSignPageButton();
+        if (button) await submitAndConfirm(button);
+      }
+    } else {
+      log('No submission: account busy or status unconfirmed.');
+    }
+  }
+
+  async function submitAndConfirm(button) {
     log('Clicking daily check-in control.');
     if (!readReturnPage()) rememberReturnPage(resolveReturnPage());
     checkinAttempted = true;
