@@ -407,6 +407,147 @@ async function testNewPlugin(browser) {
   }
 }
 
+async function testImageCaptcha(browser) {
+  const context = await browser.newContext();
+  const plugin = '/plugin.php?id=sx_signin:index';
+  const home = origin + '/forum.php?mod=index';
+  const submissions = [];
+  const dialogs = [];
+  const notifications = [];
+  const errors = [];
+  let signed = false;
+  let changedAccount = false;
+  let inspections = 0;
+  let images = 0;
+  let release;
+  let gate;
+  try {
+    await context.route('**/*', async route => {
+      const request = route.request();
+      const url = new URL(request.url());
+      assert.equal(url.origin, origin);
+      if (url.pathname === '/image') {
+        images++;
+        return route.fulfill({contentType:'image/svg+xml', body:'<svg xmlns="http://www.w3.org/2000/svg"/>'});
+      }
+      if (url.pathname === '/submit') {
+        submissions.push(request.postData());
+        signed = request.postData() === 'AB12';
+        return route.fulfill({json:{code:signed ? 0 : 11}});
+      }
+      let body = '<div id="um">' + accountLink + '<a href="' + plugin + '">已签 6 天</a></div>';
+      if (url.pathname === '/plugin.php') {
+        if (!request.isNavigationRequest()) {
+          inspections++;
+          await gate;
+          if (changedAccount) body = body.replace('uid=123', 'uid=456');
+        }
+        body += '<p>今日已签到 37997 人</p>' + (signed
+          ? '<p id="signin-status-text">今日已签到</p>'
+          : `<p id="signin-status-text">今日未签到</p>
+             <button type="button" id="signin-btn">立即签到</button>
+             <div id="signin-captcha">
+               <input type="text" id="signin-seccode" maxlength="4" autocomplete="off">
+               <img id="signin-seccode-img" src="/image?t=1">
+               <button id="signin-seccode-refresh">换一张</button>
+             </div>
+             <script>
+               const field = document.querySelector('#signin-seccode');
+               const refresh = document.querySelector('#signin-seccode-refresh');
+               refresh.onclick = () => {
+                 document.querySelector('#signin-seccode-img').src = '/image?t=' + Date.now();
+                 field.value = '';
+                 field.focus();
+               };
+               document.querySelector('#signin-btn').onclick = async function () {
+                 this.disabled = true;
+                 const result = await fetch('/submit', {method:'POST', body:field.value}).then(r => r.json());
+                 if (result.code === 11) {
+                   this.disabled = false;
+                   refresh.click();
+                   alert('验证码错误');
+                 } else {
+                   this.textContent = '已签到';
+                   document.querySelector('#signin-status-text').textContent = '今日已签到';
+                   document.querySelector('#signin-captcha').style.display = 'none';
+                 }
+               };
+             </script>`);
+      }
+      await route.fulfill({contentType:'text/html; charset=utf-8', body});
+    });
+    await context.addInitScript({content: initialization});
+    const page = await context.newPage();
+    page.on('dialog', async dialog => { dialogs.push(dialog.message()); await dialog.dismiss(); });
+    page.on('pageerror', err => errors.push(err.message));
+    page.on('console', msg => { if (msg.text().startsWith('NOTIFICATION:')) notifications.push(msg.text()); });
+    const logged = text => page.waitForEvent('console', {predicate:m => m.text().includes(text), timeout:5000});
+    const input = page.locator('#signin-seccode');
+    await page.goto(home);
+    await page.waitForSelector('#signin-seccode:focus');
+    await page.waitForLoadState('load');
+    assert.equal(page.url(), origin + plugin);
+    assert.equal(await page.locator('small[role=status]').count(), 1);
+    await page.evaluate(() => retryCheckin());
+    await input.evaluate(field => {
+      field.value = 'AB12';
+      field.dispatchEvent(new Event('input', {bubbles:true}));
+    });
+    await input.fill('AB1');
+    await page.evaluate(() => retryCheckin());
+    assert.deepEqual([submissions.length, inspections, images], [0, 1, 1]);
+    assert.equal(await page.evaluate(async () => (await navigator.locks.query()).held.length), 0);
+    assert.equal(await page.evaluate(() => sessionStorage.getItem('sxsy:auto-checkin:return-page')), home);
+
+    changedAccount = true;
+    const mismatch = logged('Account changed');
+    await input.press('2');
+    await mismatch;
+    assert.deepEqual(submissions, []);
+    changedAccount = false;
+    gate = new Promise(resolve => { release = resolve; });
+    const checking = page.waitForRequest(req => req.url() === origin + plugin);
+    await input.fill('CDEF');
+    await checking;
+    await page.locator('#signin-seccode-refresh').click();
+    const skipped = logged('Verification changed');
+    release();
+    await skipped;
+    assert.deepEqual(submissions, []);
+
+    const rejected = logged('Sign-in button re-enabled');
+    await input.fill('ERR1');
+    await rejected;
+    await page.waitForSelector('#signin-seccode:focus');
+    assert.equal(await input.inputValue(), '');
+    assert.deepEqual(dialogs, ['验证码错误']);
+    assert.deepEqual(submissions, ['ERR1']);
+    assert.equal(page.url(), origin + plugin);
+    const returned = logged('background check shows already checked in');
+    await input.pressSequentially('AB12');
+    await returned;
+    assert.deepEqual(submissions, ['ERR1', 'AB12']);
+    assert.equal(page.url(), home);
+    assert.equal(images, 3, 'background checks must not load another challenge');
+    assert.equal(notifications.length, 2, 'account warning and success only');
+    assert.match(notifications[1], /簽到成功/);
+    signed = false;
+    await page.goto(origin + plugin);
+    await page.waitForSelector('#signin-seccode:focus');
+    signed = true; // Another tab signed while the user was entering the code.
+    const elsewhere = logged('Already signed at submission check');
+    await input.fill('AB12');
+    await elsewhere;
+    assert.deepEqual(submissions, ['ERR1', 'AB12']);
+    assert.equal(notifications.length, 2);
+    assert.deepEqual(errors, []);
+    console.log('PASS: captcha waits without locks, checks account and refresh, handles wrong code, returns once after success');
+  } finally {
+    release?.();
+    await context.close();
+  }
+}
+
 async function testConcurrentAccounts(browser, uncertain = false) {
   const context = await browser.newContext();
   const signed = new Set();
@@ -554,6 +695,7 @@ async function testIdentityRetryAndMenu(browser) {
 async function main() {
   const browser = await chromium.launch({ channel: 'chrome', headless: true });
   try {
+    await testImageCaptcha(browser);
     await testIdentityRetryAndMenu(browser);
     await testConcurrentAccounts(browser);
     await testConcurrentAccounts(browser, true);

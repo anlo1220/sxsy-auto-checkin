@@ -1,8 +1,12 @@
 # 尚香书苑 SXSY Auto Check-in / 尚香书苑 SXSY 自動簽到油猴腳本
 
-Daily check-in for 尚香书苑. Version 1.5.8 recognizes the `sx_signin:index` link in the account menu and checks the daily button in the background. “已签 6 天” is a streak count. Only the plugin confirms today's status. Older mirrors using `k_misign` are also supported.
+Daily check-in for 尚香书苑. Version 1.6.0 recognizes the `sx_signin:index` link in the account menu and checks the daily button in the background. “已签 6 天” is a streak count. Only the plugin confirms today's status. Older mirrors using `k_misign` are also supported.
 
-尚香书苑每日簽到油猴腳本。1.5.8 會從帳號選單辨識新版 `sx_signin:index` 入口，在背景讀取當日簽到按鈕。「已签 6 天」是連續天數，今日狀態以插件回應為準。仍支援使用 `k_misign` 的舊鏡像。
+尚香书苑每日簽到油猴腳本。1.6.0 會從帳號選單辨識新版 `sx_signin:index` 入口，在背景讀取當日簽到按鈕。「已签 6 天」是連續天數，今日狀態以插件回應為準。仍支援使用 `k_misign` 的舊鏡像。
+
+**圖形驗證碼**　登入後開啟首頁。若今天還沒簽到，腳本會開啟簽到頁並聚焦驗證碼欄位。請看圖輸入 4 碼，填滿後腳本會重新核對帳號與今日狀態，再點擊站方的「立即签到」。不用再按按鈕。看不清楚可以按「换一张」。若輸入錯誤，關閉站方提示後請依新圖重填。腳本不辨識圖片、不保存驗證碼，也不會將驗證碼送至第三方。
+
+**Image verification** — Open the homepage after signing in. When prompted, enter the four characters shown on the site. The script checks the current account and today's status again before clicking the daily button. Use “换一张” to change the image. After an incorrect entry, dismiss the site's alert and enter the new code. The script does not solve images, persist codes or send them to third parties.
 
 ## Features / 功能
 
@@ -64,15 +68,15 @@ Daily check-in for 尚香书苑. Version 1.5.8 recognizes the `sx_signin:index` 
 
 ## Usage / 使用方式
 
-Existing installations: open the install link above, confirm **Update / Reinstall** in Tampermonkey, and verify version **1.5.10** before reloading open SXSY tabs.
+Existing installations: open the install link above, confirm **Update / Reinstall** in Tampermonkey, and verify version **1.6.0** before reloading open SXSY tabs.
 
-已安裝者：開啟上方安裝連結，在油猴確認 **更新／重新安裝**，核對版本為 **1.5.10** 後重新整理已開啟的尚香书苑分頁。
+已安裝者：開啟上方安裝連結，在油猴確認 **更新／重新安裝**，核對版本為 **1.6.0** 後重新整理已開啟的尚香书苑分頁。
 
 1. Log in to a 尚香书苑 / SXSY account manually first.
 2. Open the SXSY homepage, forum index, or portal index. Search, thread, profile, and other pages do not auto-start check-in.
 3. The script checks the current page's known check-in controls, then fetches the plugin page in the background using the current account cookies if needed.
 4. If the response is already signed, the browser stays on the current page. Only a clearly unsigned response opens the visible sign-in page.
-5. The site may show a browser prompt like `签到验证：8 - 3 = ?`. The script answers it automatically.
+5. Enter the image code if shown. Older mirrors may show a browser prompt like `签到验证：8 - 3 = ?`. The script answers it automatically.
 6. The script waits for `签到成功` / `已签到` in check-in controls, a success alert, or the personal ranking label. If confirmation takes longer than 12 seconds, it rechecks once without clicking again. Only confirmed success starts the default 0.5-second return countdown; failed or still-unknown results stay visible and allow manual retry.
 7. Choose **尚香书苑 SXSY: 設定簽到後動作** in Tampermonkey. The dialog shows the current preference.
 8. If you need to retry, open Tampermonkey's menu and run **尚香书苑 SXSY: retry check-in now**.
@@ -81,7 +85,7 @@ Existing installations: open the install link above, confirm **Update / Reinstal
 2. 打開 SXSY 網站首頁、論壇首頁或門戶首頁。搜尋、文章、個人頁及其他頁面不會自動啟動簽到。
 3. 腳本先檢查當前頁面中已知的簽到元件；必要時使用目前帳號 Cookie，在背景取得簽到插件頁並判斷狀態。
 4. 如果背景回應已簽到，瀏覽器會留在目前頁面；只有明確未簽到才開啟可見的簽到頁。
-5. 網站可能會跳出瀏覽器原生提示框，例如 `签到验证：8 - 3 = ?`。腳本會自動回傳答案。
+5. 若有圖形驗證碼，請自行輸入 4 碼。舊版鏡像可能會跳出瀏覽器原生提示框，例如 `签到验证：8 - 3 = ?`。腳本會自動回傳答案。
 6. 腳本會等待簽到元件顯示 `签到成功` / `已签到`、成功彈窗或個人排名標籤；超過 12 秒未確認時只複查一次，不會再點擊。確認後才開始預設 0.5 秒返回倒數，失敗或仍不明的結果會留在畫面上，可手動重試。
 7. 從油猴選單開啟 **尚香书苑 SXSY: 設定簽到後動作**，即可查看目前設定並選擇返回或留在簽到頁。
 8. 如果要重新嘗試，可從 Tampermonkey 選單執行 **尚香书苑 SXSY: retry check-in now**。
@@ -105,13 +109,13 @@ The script does not decide from a saved local date, `localStorage`, or stored ch
 - This script does not store passwords or cookies.
 - It stores the post-check-in return preference and one temporary same-tab return URL. It does not store check-in status.
 - You must already be logged in. The script does not automate login.
-- It only solves simple arithmetic prompts using `+`, `-`, `*`, `x`, `X`, or `/`.
+- Only legacy arithmetic prompts are solved automatically, using simple operations `+`, `-`, `*`, `x`, `X`, or `/`.
 - If a prompt is already open before installing or updating the script, close it or refresh the page. The prompt solver only works when loaded before the site calls `window.prompt()`.
 
 - 腳本不保存帳號、密碼或 Cookie。
 - 只會保存「簽到後是否返回」偏好，並在同一分頁暫存一次返回網址；不保存簽到狀態。
 - 必須先登入網站；腳本不處理登入流程。
-- 只處理 `+`、`-`、`*`、`x`、`X`、`/` 這類簡單算術驗證。
+- 僅自動解答舊版的 `+`、`-`、`*`、`x`、`X`、`/` 這類簡單算術驗證。
 - 如果安裝或更新腳本前，驗證框已經跳出，請先關掉或重新整理頁面。自動解題必須在網站呼叫 `window.prompt()` 前載入才有效。
 
 ## File / 檔案

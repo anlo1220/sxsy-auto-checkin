@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         尚香书苑 SXSY Auto Check-in
 // @namespace    https://sxsy*.com/
-// @version      1.5.10
-// @description  尚香书苑 SXSY daily check-in for sx_signin and k_misign with current-account status detection.
+// @version      1.6.0
+// @description  尚香书苑每日簽到，圖形驗證碼由本人輸入，填滿後自動核對帳號並簽到。支援 sx_signin 與 k_misign。
 // @author       anlo1220
 // @include      https://sxsy*.com/*
 // @downloadURL  https://raw.githubusercontent.com/anlo1220/sxsy-auto-checkin/refs/heads/main/sxsy-auto-checkin.user.js
@@ -36,6 +36,8 @@
   const REQUEST_TIMEOUT_MS = 12000;
   const RECHECK_TIMEOUT_MS = 4000;
   const WAIT_INTERVAL_MS = 1000;
+  const CAPTCHA_FIELD = '#signin-captcha input#signin-seccode';
+  const CAPTCHA_PROMPT = '請輸入圖形驗證碼，填滿 4 碼後會自動簽到。';
   const STATUS_CONTROLS = '#k_misign_topb, #fx_checkin_b, #JD_sign, #k_misign_sign_tip, #signin-btn';
   const SIGNED_PHRASES = [
     '\u4eca\u65e5\u5df2\u7b7e',
@@ -65,6 +67,8 @@
   let navigationPending = false;
   let signedStateListener;
   let accountWarningShown = false;
+  let captchaInput;
+  let captchaHint;
 
   // A return is complete only when a non-sign document actually loads.
   if (!isSignPage()) {
@@ -225,6 +229,8 @@
   }
 
   function documentShowsSignedState(doc) {
+    const status = doc.querySelector('#signin-status-text');
+    if (elementIsVisible(status) && /^今日已[签簽]到$/.test(status.textContent.trim())) return true;
     const modernButton = doc.querySelector('button#signin-btn');
     if (modernButton) return elementShowsSignedState(modernButton);
     if (Array.from(doc.querySelectorAll(STATUS_CONTROLS)).some(elementShowsSignedState)) return true;
@@ -308,7 +314,7 @@
         return 'unknown';
       }
       if (documentShowsSignedState(doc)) return 'signed';
-      if (documentShowsNotSigned(doc)) return 'unsigned';
+      if (documentShowsNotSigned(doc)) return hasCaptcha(doc) ? 'captcha' : 'unsigned';
     } catch (error) {
       if (error && error.message === 'Sign-in page inspection timed out.') {
         log('Background sign-in inspection timed out.', error);
@@ -375,10 +381,6 @@
   async function waitForButton() {
     await waitFor(() => findSignPageButton() || pageShowsAlreadySigned());
     return findSignPageButton();
-  }
-
-  function waitForSignedState() {
-    return waitFor(pageShowsAlreadySigned);
   }
 
   function goToSignPage() {
@@ -468,7 +470,8 @@
       notify('SXSY check-in was not confirmed.');
     } finally {
       running = false;
-      if (!navigationPending) clearReturnPage();
+      // Human input can take arbitrarily long. Keep the original destination across attempts.
+      if (!navigationPending && !captchaInput) clearReturnPage();
     }
   }
 
@@ -513,7 +516,7 @@
         log('Background check reached the login page. Sign in manually first.');
         return;
       }
-      if (signState !== 'unsigned') {
+      if (signState !== 'unsigned' && signState !== 'captcha') {
         log('Background check could not determine sign-in state. Stay on the current page.');
         return;
       }
@@ -552,15 +555,54 @@
     await withSubmitLock(false);
   }
 
+  function hasCaptcha(doc) {
+    return Boolean(doc.querySelector('#signin-captcha, #signin-seccode, #signin-seccode-img'));
+  }
+
+  function completeCode(input) {
+    return input.maxLength === 4 && /^\S{4}$/.test(input.value);
+  }
+
+  function prepareCaptcha(input) {
+    if (captchaInput === input) return;
+    captchaInput = input;
+    captchaHint?.remove();
+    captchaHint = document.createElement('small');
+    captchaHint.setAttribute('role', 'status');
+    captchaHint.textContent = CAPTCHA_PROMPT;
+    input.closest('#signin-captcha').after(captchaHint);
+    input.addEventListener('input', event => {
+      if (!event.isTrusted || event.isComposing) return;
+      captchaHint.textContent = CAPTCHA_PROMPT;
+      if (completeCode(input)) run(true);
+    });
+  }
+
   async function withSubmitLock(manual) {
     const locks = window.navigator?.locks;
     if (!locks) {
       log('Web Locks unavailable. Use the site button for manual check-in.');
       return;
     }
+    // Wait outside Web Locks. Never submit a blank or browser-restored value on page load.
+    let entry;
+    if (hasCaptcha(document) && !pageShowsAlreadySigned() && findSignPageButton()) {
+      const input = document.querySelector(CAPTCHA_FIELD);
+      if (!elementIsVisible(input) || input.disabled || input.readOnly || input.maxLength !== 4) {
+        log('Unrecognized verification field. Use the site button manually.');
+        return;
+      }
+      prepareCaptcha(input);
+      if (!manual || !completeCode(input)) {
+        input.focus();
+        return;
+      }
+      entry = { input, value: input.value, image: document.querySelector('#signin-seccode-img')?.src };
+      captchaHint.textContent = '正在核對帳號與簽到狀態，請稍候。';
+    }
     // A second tab for this account stays read-only even if the first result is uncertain.
     await locks.request('sxsy:auto-checkin:account:' + accountKey(document), {ifAvailable:true}, owner =>
-      locks.request('sxsy:auto-checkin:submit', () => checkBeforeSubmit(Boolean(owner), manual))
+      locks.request('sxsy:auto-checkin:submit', () => checkBeforeSubmit(Boolean(owner), manual, entry))
     );
   }
 
@@ -581,30 +623,56 @@
     return name ? 'name:' + name : '';
   }
 
-  async function checkBeforeSubmit(maySubmit, manual) {
+  async function checkBeforeSubmit(maySubmit, manual, entry) {
     const state = await fetchSignPageState();
     if (state === 'signed') {
       log('Already signed at submission check.');
+      captchaHint?.remove();
       returnAfterSign();
-    } else if (state === 'unsigned' && maySubmit) {
+    } else if ((state === 'unsigned' || state === 'captcha') && maySubmit) {
       const button = findSignPageButton();
-      if (manual && (!button || pageShowsAlreadySigned() || isCheckinActionPage())) {
+      if (manual && !entry && (!button || pageShowsAlreadySigned() || isCheckinActionPage())) {
         // The server is unsigned but this tab still has the old controls.
         navigationPending = true;
         location.replace(location.origin + signPagePath());
-      } else if (pageShowsAlreadySigned()) returnAfterSign();
-      else if (button) await submitAndConfirm(button);
+        return;
+      }
+      if (entry || state === 'captcha' || hasCaptcha(document)) {
+        // The user may edit the code or request a new image during the account check.
+        if (!entry || state !== 'captcha' || !button ||
+            entry.input !== document.querySelector(CAPTCHA_FIELD) ||
+            !elementIsVisible(entry.input) || entry.input.disabled || entry.input.readOnly || !completeCode(entry.input) ||
+            entry.input.value !== entry.value || entry.image !== document.querySelector('#signin-seccode-img')?.src) {
+          log('Verification changed. Skip this attempt.');
+          if (entry) captchaHint.textContent = CAPTCHA_PROMPT;
+          return;
+        }
+      }
+      if (pageShowsAlreadySigned()) returnAfterSign();
+      else if (button) await submitAndConfirm(button, entry?.input);
     } else {
       log('No submission: account busy or status unconfirmed.');
+      if (entry) captchaHint.textContent = '未送出簽到。請確認帳號後重新整理頁面。';
     }
   }
 
-  async function submitAndConfirm(button) {
+  async function submitAndConfirm(button, input) {
     log('Clicking daily check-in control.');
     if (!readReturnPage()) rememberReturnPage(resolveReturnPage());
     checkinAttempted = true;
+    if (input) captchaHint.textContent = '正在簽到，請稍候。';
     button.click();
-    let signed = await waitForSignedState();
+    // sx_signin disables the button synchronously, then re-enables it on error.
+    const watchRetry = input && button.disabled;
+    let signed = await waitFor(() => pageShowsAlreadySigned() ||
+      (watchRetry && !button.disabled && 'retry'));
+    if (signed === 'retry') {
+      log('Sign-in button re-enabled. Waiting for user input.');
+      captchaHint.textContent = '尚未確認簽到，請重新輸入 4 碼驗證碼。';
+      input.focus();
+      input.select();
+      return;
+    }
     if (!signed) {
       log('Confirmation timed out. Rechecking current account state once without submitting again.');
       const state = await fetchSignPageState(RECHECK_TIMEOUT_MS);
@@ -612,10 +680,12 @@
     }
     if (signed) {
       checkinConfirmed = true;
+      captchaHint?.remove();
       notify('尚香书苑：簽到成功');
       returnAfterSign();
     } else {
       log('Check-in was clicked, but the page did not confirm success. Stay on the sign-in page.');
+      if (input) captchaHint.textContent = '無法確認簽到結果，請重新整理頁面查看。';
       notify('SXSY check-in was not confirmed.');
     }
   }
